@@ -2,7 +2,7 @@
 
 ## 发布一个版本
 
-1. 修改 `app/build.gradle.kts`：递增 `versionCode`（当前为 8），同步默认 `versionName`。每次正式更新必须增加 versionCode，保持正式包名 `com.nowly.app` 和签名不变。应用内更新只向用户提供 versionCode 更高的版本，Android 也拒绝安装更低的版本。
+1. 修改 `app/build.gradle.kts`：递增 `versionCode`（当前为 9），同步默认 `versionName`。每次正式更新必须增加 versionCode，保持正式包名 `com.nowly.app` 和签名不变。应用内更新只向用户提供 versionCode 更高的版本，Android 也拒绝安装更低的版本。
 2. 更新产品规则、版本决策与需要变化的产品页。推送后等待 Android CI 通过。
 3. 在 GitHub 创建并发布 Release，选择已经验证的提交，标签如 `v0.2.5`。Release 说明的前 2000 字会原样显示在 App 的更新弹窗里，请写给用户看。CI 会用去掉 `v` 的标签作为 APK 的版本名称。标签仅用 `vX.Y.Z` 或 `vX.Y.Z-suffix` 格式。
 4. `Release` workflow 运行 单元测试、Lint、R8 构建与签名验证，将 `nowly.apk` 和 `nowly.apk.sha256` 上传到该 Release。正式版随后把该标签下的 `site/` 部署到 GitHub Pages，并写入 `release.json`；预发布仅上传 APK，不替换正式页面，也不会推送给已安装的用户。
