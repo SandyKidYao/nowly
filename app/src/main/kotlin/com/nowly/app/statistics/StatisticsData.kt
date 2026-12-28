@@ -26,7 +26,7 @@ data class Distribution(val label: String, val counts: Map<String, Int>, val mea
     val total: Int get() = counts.values.sum()
 }
 
-/** One day, or one week when the range is long; empty buckets stay so the time axis is continuous. */
+/** One day, week or month; empty ones stay so the time axis is continuous. */
 data class TrendPoint(val start: LocalDate, val end: LocalDate, val counts: Map<String, Int>, val mean: Double?) {
     val total: Int get() = counts.values.sum()
 }
@@ -37,7 +37,12 @@ data class StatisticsData(val answered: Int, val skipped: Int, val unprocessed: 
     val responseRate: Int? get() = (answered + skipped + unprocessed).takeIf { it > 0 }?.let { (answered * 100f / it).roundToInt() }
 
     companion object {
-        /** Ranges longer than about two months are drawn by week to keep each point readable. */
+        /** The on-screen trend for a page range; see [TrendWindow] for how far back weeks and months reach. */
+        fun trend(records: List<SampleEntity>, scale: LevelScale, unit: TrendUnit, start: LocalDate, end: LocalDate): List<TrendPoint> =
+            TrendWindow.group(unit, start, end, records.filter { it.status == SampleStatus.ANSWERED && it.optionId != null && it.answeredAt != null }) { it.localDate }
+                .map { (span, items) -> TrendPoint(span.start, span.end, items.groupingBy { it.optionId!! }.eachCount(), scale.mean(items)) }
+
+        /** Ranges longer than about two months are exported by week to keep the prompt short. */
         const val DAILY_LIMIT = 62
 
         fun from(records: List<SampleEntity>, scale: LevelScale, start: LocalDate, end: LocalDate): StatisticsData {

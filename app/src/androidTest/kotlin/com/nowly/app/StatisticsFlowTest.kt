@@ -70,9 +70,8 @@ class StatisticsFlowTest {
             compose.onNodeWithTag("statistics-list").performScrollToNode(hasTestTag("mosaic-row-${today.minusDays(6)}"))
             compose.onNodeWithTag("mosaic-row-${today.minusDays(7)}").assertDoesNotExist()
             compose.onNodeWithTag("statistics-list").performScrollToIndex(0)
-            compose.onNodeWithTag("date-range").performClick()
-            compose.onNodeWithText("最近 30 天").performClick()
-            compose.onNodeWithText("应用筛选").performClick()
+            compose.onNodeWithTag("range-7").assertIsSelected()
+            compose.onNodeWithTag("range-30").performClick()
             compose.waitUntil(10_000) { compose.onAllNodesWithText("35").fetchSemanticsNodes().isNotEmpty() }
             compose.onNodeWithText("3").assertExists()
             compose.onNodeWithText("4").assertExists()
@@ -80,6 +79,7 @@ class StatisticsFlowTest {
             compose.onNodeWithText("较前 30 天").assertIsDisplayed()
             compose.onNode(hasText("无可比数据") and hasAnyAncestor(hasTestTag("average-change"))).assertIsDisplayed()
             screenshot("statistics-populated")
+            compose.onNodeWithTag("statistics-list").performScrollToNode(hasTestTag("trend-chart"))
             compose.onNodeWithTag("trend-chart").performTouchInput { click(Offset(right - 2f, centerY)) }
             compose.onNodeWithTag("trend-detail").assert(hasText("没有回答", substring = true))
             // Records and statistics share the date range; the oldest fixture day lists its answers under their reminder times.
@@ -109,15 +109,72 @@ class StatisticsFlowTest {
             assertTrue(clip.contains("问题：此刻感到多大压力？"))
             assertTrue(clip.contains("回答 35 次 · 跳过 3 次 · 未处理 4 次"))
             compose.onNodeWithTag("statistics-list").performScrollToIndex(0)
-            compose.onNodeWithTag("date-range").performClick()
+            compose.onNodeWithTag("range-custom").performClick()
             compose.onNodeWithText("开始：${today.minusDays(29)}").performClick()
             chooseDate(today.plusDays(1))
             compose.onNodeWithText("开始日期不能晚于结束日期").assertIsDisplayed()
             compose.onNodeWithText("结束：$today").performClick()
             chooseDate(today.plusDays(2))
-            compose.onNodeWithText("应用筛选").performClick()
+            compose.onNodeWithText("应用").performClick()
+            compose.onNodeWithTag("range-custom").assertIsSelected()
             compose.waitUntil(10_000) { compose.onAllNodesWithText("这个日期范围内还没有回答记录").fetchSemanticsNodes().isNotEmpty() }
             compose.onNodeWithText("7 次 · 20%").assertDoesNotExist()
+        } finally { runBlocking { container.reminders.delete(id) } }
+    }
+
+    @Test fun trendSwitchesBetweenDaysWeeksAndMonthsAndLongRangesFoldTheMosaic() {
+        compose.waitUntil(10_000) { compose.onAllNodesWithText("心情").fetchSemanticsNodes().isNotEmpty() }
+        val container = (compose.activity.application as NowlyApplication).container
+        val today = LocalDate.now()
+        val zone = ZoneId.systemDefault()
+        val id = UUID.randomUUID().toString()
+        val options = listOf("很不好", "不太好", "一般", "不错", "很好").mapIndexed { index, label -> AnswerOption(UUID.randomUUID().toString(), label, index) }
+        runBlocking {
+            container.reminders.save(ProjectDraft(id, "趋势样本", "此刻，你的心情怎么样？", true, options, listOf(600, 1200)))
+            container.reminders.enable(id, false)
+            // Eight months of synthetic answers with a slow swing.
+            for (back in 0L..240L) for (hour in listOf(10, 20)) {
+                val date = today.minusDays(back)
+                val at = date.atTime(hour, 0).atZone(zone).toInstant().toEpochMilli()
+                val level = (2.2 + 1.3 * kotlin.math.sin(back / 30.0) + (back * 7 + hour) % 5 * 0.3 - 0.6).toInt().coerceIn(0, 4)
+                container.repository.dao.upsertSample(SampleEntity("trend-$id-$back-$hour", id, at, at, SampleStatus.ANSWERED,
+                    options[level].id, at, date.toString(), hour, zone.id, at, zone.id))
+            }
+        }
+        fun show(tag: String) = compose.onNodeWithTag("statistics-list").performScrollToNode(hasTestTag(tag))
+        fun tapNewest() = compose.onNodeWithTag("trend-chart").performTouchInput { click(Offset(right - 2f, centerY)) }
+        try {
+            compose.onNodeWithTag("projects-list").performScrollToNode(hasTestTag("project-card-$id"))
+            compose.onNodeWithTag("project-card-$id").performClick()
+            compose.waitUntil(10_000) { compose.onAllNodesWithText("较前 7 天").fetchSemanticsNodes().isNotEmpty() }
+            show("trend-chart")
+            compose.onNodeWithTag("trend-day").assertIsSelected()
+            screenshot("trend-day")
+            compose.onNodeWithTag("trend-week").performClick()
+            compose.onNodeWithText("近 12 周", substring = true).assertExists()
+            tapNewest()
+            compose.onNodeWithTag("trend-detail").assert(hasText("（进行中）", substring = true) and hasText("较上周", substring = true))
+            screenshot("trend-week")
+            compose.onNodeWithTag("trend-month").performClick()
+            tapNewest()
+            compose.onNodeWithTag("trend-detail").assert(hasText("${today.year} 年 ${today.monthValue} 月（进行中）", substring = true))
+            screenshot("trend-month")
+            // The page range itself is untouched by the trend unit.
+            compose.onNodeWithTag("statistics-list").performScrollToIndex(0)
+            compose.onNodeWithText("较前 7 天").assertExists()
+            compose.onNodeWithTag("range-365").performClick()
+            compose.waitUntil(10_000) { compose.onAllNodesWithText("较前 365 天").fetchSemanticsNodes().isNotEmpty() }
+            show("trend-chart")
+            compose.onNodeWithTag("trend-day").assertIsNotEnabled()
+            compose.onNodeWithTag("trend-month").assertIsSelected()
+            compose.onNodeWithTag("trend-week").performClick()
+            screenshot("trend-week-year")
+            show("mosaic-toggle")
+            compose.onNodeWithTag("mosaic-row-${today.minusDays(30)}").assertExists()
+            compose.onNodeWithTag("mosaic-row-${today.minusDays(31)}").assertDoesNotExist()
+            screenshot("mosaic-folded")
+            compose.onNodeWithTag("mosaic-toggle").performScrollTo().performClick()
+            compose.onNodeWithTag("mosaic-row-${today.minusDays(31)}").assertExists()
         } finally { runBlocking { container.reminders.delete(id) } }
     }
 

@@ -110,6 +110,40 @@ class NumericFlowTest {
         } finally { runBlocking { container.reminders.delete(project.id) } }
     }
 
+    @Test fun trendAveragesMeasurementsByWeekAndMonthBesideEveryMeasurement() {
+        home()
+        val id = UUID.randomUUID().toString()
+        val zone = ZoneId.systemDefault()
+        val today = LocalDate.now()
+        runBlocking {
+            container.reminders.save(ProjectDraft(id, "体重趋势", "这次是多少？", true, emptyList(), listOf(480), true,
+                ProjectKind.NUMBER, "kg", ReminderFrequency.WEEKLY, 64))
+            container.reminders.enable(id, false)
+            for (index in 0..50) {
+                val at = today.minusDays(index * 5L + 1).atTime(8, 0).atZone(zone).toInstant().toEpochMilli()
+                val value = java.math.BigDecimal(720 + index / 2 + index * 7 % 5).movePointLeft(1).stripTrailingZeros().toPlainString()
+                assertTrue(container.reminders.saveNumeric(id, value, at, zone, UUID.randomUUID().toString()))
+            }
+        }
+        try {
+            compose.onNodeWithTag("projects-list").performScrollToNode(hasTestTag("project-card-$id"))
+            compose.onNodeWithTag("project-card-$id").performTouchInput { click(Offset(centerX, 40f)) }
+            compose.waitUntil(10_000) { compose.onAllNodesWithTag("numeric-latest").fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithTag("range-30").assertIsSelected()
+            compose.onNodeWithTag("statistics-list").performScrollToNode(hasTestTag("numeric-trend"))
+            compose.onNodeWithTag("numeric-trend").performTouchInput { click(Offset(right - 2f, centerY)) }
+            compose.onNodeWithTag("trend-detail").assert(hasText("${today.minusDays(1)} 08:00 · 72 kg", substring = true) and hasText("较上次", substring = true))
+            screenshot("numeric-trend-each")
+            compose.onNodeWithTag("trend-week").performClick()
+            compose.onNodeWithText("近 12 周", substring = true).assertExists()
+            screenshot("numeric-trend-week")
+            compose.onNodeWithTag("trend-month").performClick()
+            compose.onNodeWithTag("numeric-trend").performTouchInput { click(center) }
+            compose.onNodeWithTag("trend-detail").assert(hasText("平均", substring = true) and hasText("较上月", substring = true))
+            screenshot("numeric-trend-month")
+        } finally { runBlocking { container.reminders.delete(id) } }
+    }
+
     @Test fun backfillIsIndependentAndNotificationAnswerSavesAndClosesNormally() {
         home()
         val id = UUID.randomUUID().toString()

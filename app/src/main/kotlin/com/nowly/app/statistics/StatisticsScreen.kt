@@ -1,6 +1,5 @@
 package com.nowly.app.statistics
 
-import android.app.DatePickerDialog
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -10,7 +9,6 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -22,7 +20,6 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -35,15 +32,12 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.nowly.app.R
 import com.nowly.app.data.local.SampleEntity
 import com.nowly.app.data.local.SampleStatus
 import com.nowly.app.projects.AnswerOption
@@ -53,11 +47,9 @@ import com.nowly.app.statistics.StatisticsExport.format
 import com.nowly.app.ui.MvpViewModel
 import com.nowly.app.ui.ScreenBar
 import com.nowly.app.ui.minuteLabel
-import com.nowly.app.ui.queryState
 import com.nowly.app.ui.timeLabel
 import java.time.LocalDate
 import java.time.ZoneId
-import java.time.temporal.ChronoUnit
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
@@ -79,50 +71,29 @@ fun StatisticsScreen(id: String, project: RecordProject?, vm: MvpViewModel, onBa
         NumericStatisticsScreen(project, vm, onBack, onRecordNumber, onEditNumber, onExportProject, transferEnabled, onEdit)
         return
     }
-    var start by rememberSaveable(id) { mutableStateOf(LocalDate.now().minusDays(6).toString()) }
-    var end by rememberSaveable(id) { mutableStateOf(LocalDate.now().toString()) }
-    var filtering by remember { mutableStateOf(false) }
-    val days = ChronoUnit.DAYS.between(LocalDate.parse(start), LocalDate.parse(end)) + 1
-    val flow = remember(id, start, end) { vm.range(id, start, end) }
-    val previousFlow = remember(id, start, end) {
-        vm.range(id, LocalDate.parse(start).minusDays(days).toString(), LocalDate.parse(start).minusDays(1).toString())
-    }
-    val query by queryState(flow)
-    val previousQuery by queryState(previousFlow)
+    val range = rememberStatisticsRange(id, 7)
+    var wantedUnit by rememberSaveable(id) { mutableStateOf(TrendUnit.DAY) }
+    val query by rangeRecords(id, range, vm)
+    val loaded = query?.getOrNull()
     val scale = remember(project?.options) { LevelScale(project?.options.orEmpty()) }
     val paint = remember(scale) { ScalePaint(scale) }
-    val records = query?.getOrNull().orEmpty()
-    val stats = remember(query, scale) { StatisticsData.from(records, scale, LocalDate.parse(start), LocalDate.parse(end)) }
-    val previousMean = remember(previousQuery, scale) { previousQuery?.getOrNull()?.let(scale::mean) }
-    val options = scale.levels + project?.options.orEmpty().filter { !it.active && (stats.options[it.id] ?: 0) > 0 }
+    val stats = remember(loaded, scale) { loaded?.let { StatisticsData.from(it.inRange, scale, it.start, it.end) } }
+    val previousMean = remember(loaded, scale) { loaded?.let { scale.mean(it.previous) } }
+    val options = scale.levels + project?.options.orEmpty().filter { !it.active && (stats?.options?.get(it.id) ?: 0) > 0 }
     Scaffold(containerColor = MaterialTheme.colorScheme.background) { insets ->
         Column(Modifier.fillMaxSize().padding(insets)) {
             ScreenBar("统计", onBack) { if (project != null) EditProjectAction(onEdit) }
             LazyColumn(Modifier.fillMaxSize().testTag("statistics-list"), contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                item {
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(project?.name.orEmpty(), Modifier.weight(1f), style = MaterialTheme.typography.titleLarge,
-                            maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Row(Modifier.heightIn(min = 48.dp).testTag("date-range")
-                            .clickable(role = Role.Button, onClickLabel = "选择日期范围") { filtering = true },
-                            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Text("$start — $end", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.bodySmall)
-                            Icon(painterResource(R.drawable.ic_chevron_forward), null, Modifier.size(16.dp).rotate(90f), tint = MaterialTheme.colorScheme.primary)
-                        }
-                    }
-                }
+                item { StatisticsHeader(project?.name.orEmpty(), range) }
                 if (query == null) item { CircularProgressIndicator() }
-                else if (query?.isFailure == true) item { Text("暂时无法读取统计，请返回后重试。") }
+                else if (loaded == null || stats == null) item { Text("暂时无法读取统计，请返回后重试。") }
                 else {
-                    item { Overview(stats, scale, paint, previousMean, days) }
+                    item { Overview(stats, scale, paint, previousMean, loaded.days) }
                     item {
-                        StatSection(if (stats.weekly) "平均趋势 · 按周" else "平均趋势",
-                            "折线为每${if (stats.weekly) "周" else "天"}平均等级，虚线为整段平均；下方色条为当${if (stats.weekly) "周" else "天"}各选项占比。") {
-                            if (stats.answered == 0) EmptyChart() else {
-                                TrendChart(stats, scale, paint)
-                                Legend(options, paint)
-                            }
+                        val unit = TrendWindow.resolve(wantedUnit, loaded.start, loaded.end)
+                        val trend = remember(loaded, scale, unit) { StatisticsData.trend(loaded.all, scale, unit, loaded.start, loaded.end) }
+                        TrendSection(trend, unit, range.today, scale, paint, project?.options.orEmpty()) {
+                            TrendUnitChoice(unit, "日", { TrendWindow.available(it, loaded.start, loaded.end) }) { wantedUnit = it }
                         }
                     }
                     item {
@@ -163,15 +134,14 @@ fun StatisticsScreen(id: String, project: RecordProject?, vm: MvpViewModel, onBa
                         }
                     }
                     item {
-                        val mosaic = remember(records, project?.times) { RecordMosaic.from(records, project?.times.orEmpty(), LocalDate.parse(start), LocalDate.parse(end)) }
-                        MosaicSection(mosaic, project?.options.orEmpty(), options, paint, records.isEmpty())
+                        val mosaic = remember(loaded, project?.times) { RecordMosaic.from(loaded.inRange, project?.times.orEmpty(), loaded.start, loaded.end) }
+                        MosaicSection(mosaic, project?.options.orEmpty(), options, paint, loaded.inRange.isEmpty())
                     }
-                    if (project != null) item { ExportSection(project, records, start, end, previousMean, vm, onExportProject, transferEnabled) }
+                    if (project != null) item { ExportSection(project, loaded.inRange, loaded.start.toString(), loaded.end.toString(), previousMean, vm, onExportProject, transferEnabled) }
                 }
             }
         }
     }
-    if (filtering) DateRangeDialog(start, end, { filtering = false }) { first, last -> start = first; end = last; filtering = false }
 }
 
 /** The statistics page is the project's home, so its settings are reached from here. */
@@ -197,12 +167,7 @@ private fun Overview(stats: StatisticsData, scale: LevelScale, paint: ScalePaint
                 Column(Modifier.testTag("average-change"), horizontalAlignment = Alignment.End) {
                     Text("较前 $days 天", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     val change = if (stats.mean != null && previousMean != null) stats.mean - previousMean else null
-                    Text(when {
-                        change == null -> "无可比数据"
-                        abs(change) < 0.05 -> "持平"
-                        change > 0 -> "↑ ${format(change)}"
-                        else -> "↓ ${format(-change)}"
-                    }, style = if (change == null) MaterialTheme.typography.bodySmall else MaterialTheme.typography.titleLarge)
+                    Text(change?.let(::changeLabel) ?: "无可比数据", style = if (change == null) MaterialTheme.typography.bodySmall else MaterialTheme.typography.titleLarge)
                     previousMean?.let { Text("前期 ${format(it)}", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                 }
             }
@@ -215,6 +180,8 @@ private fun Overview(stats: StatisticsData, scale: LevelScale, paint: ScalePaint
         }
     }
 }
+
+private fun changeLabel(change: Double) = if (abs(change) < 0.05) "持平" else if (change > 0) "↑ ${format(change)}" else "↓ ${format(-change)}"
 
 /** The scale as colored steps with a tick where the average sits, labelled at both ends. */
 @Composable
@@ -245,8 +212,25 @@ private fun ScaleMarker(mean: Double?, scale: LevelScale, paint: ScalePaint) {
 }
 
 @Composable
-private fun TrendChart(stats: StatisticsData, scale: LevelScale, paint: ScalePaint) {
-    val points = stats.trend
+private fun TrendSection(points: List<TrendPoint>, unit: TrendUnit, today: LocalDate, scale: LevelScale, paint: ScalePaint,
+    options: List<AnswerOption>, choice: @Composable () -> Unit) {
+    val current = points.lastOrNull()?.takeIf { unit != TrendUnit.DAY && it.isCurrent(today) && it.mean != null }
+    val per = unit.noun()
+    StatSection("平均趋势", if (unit == TrendUnit.DAY) "每天平均等级，虚线为图中平均；色条为各选项占比。"
+        else "${unit.extent(points.map { TrendSpan(it.start, it.end) }, today)}的每${per}平均等级，虚线为图中平均" +
+            (if (current != null) "；空心点为本$per，还在进行。" else "。"), choice) {
+        if (points.all { it.total == 0 }) EmptyChart() else {
+            TrendChart(points, unit, today, scale, paint)
+            // Weeks and months reach back past the page range, so the legend follows what this chart shows.
+            Legend(scale.levels + options.filter { option -> !option.active && points.any { option.id in it.counts } }, paint)
+        }
+    }
+}
+
+private fun TrendPoint.isCurrent(today: LocalDate) = today in start..end
+
+@Composable
+private fun TrendChart(points: List<TrendPoint>, unit: TrendUnit, today: LocalDate, scale: LevelScale, paint: ScalePaint) {
     var selected by remember(points) { mutableStateOf<Int?>(null) }
     val measurer = rememberTextMeasurer()
     val line = MaterialTheme.colorScheme.primary
@@ -260,14 +244,26 @@ private fun TrendChart(stats: StatisticsData, scale: LevelScale, paint: ScalePai
     // Level names sit in a left gutter so they never collide with the line; the strips and dates below share it.
     val gutter = with(LocalDensity.current) { gridLabels.values.maxOf { measurer.measure(it, labelStyle).size.width }.toDp() } + 8.dp
     val chosen = selected?.let(points::getOrNull)
-    val unit = if (stats.weekly) "周" else "天"
-    val best = points.filter { it.mean != null }.maxByOrNull { it.mean!! }
-    val worst = points.filter { it.mean != null }.minByOrNull { it.mean!! }
-    fun label(point: TrendPoint) = if (stats.weekly) "${point.start.toString().substring(5)}–${point.end.toString().substring(5)}"
-        else "${point.start.toString().substring(5)} ${StatisticsExport.weekday(point.start.toString())}"
+    val per = unit.noun()
+    fun open(point: TrendPoint) = unit != TrendUnit.DAY && point.isCurrent(today)
+    // A week or month that has only just begun would otherwise take the extremes on a handful of answers.
+    val settled = points.filter { it.mean != null && !open(it) }
+    val best = settled.maxByOrNull { it.mean!! }
+    val worst = settled.minByOrNull { it.mean!! }
+    // Every answer counts once, so this matches the overview whenever the chart covers the same dates.
+    val average = remember(points, scale) {
+        val levels = points.flatMap { it.counts.entries }.mapNotNull { (id, count) -> scale.level(id)?.let { it to count } }
+        levels.sumOf { it.second }.takeIf { it > 0 }?.let { total -> levels.sumOf { (level, count) -> level * count }.toDouble() / total }
+    }
+    fun label(point: TrendPoint) = unit.label(TrendSpan(point.start, point.end))
+    fun change(point: TrendPoint): String? {
+        val before = points.getOrNull(points.indexOf(point) - 1)?.mean
+        return if (unit == TrendUnit.DAY || point.mean == null || before == null) null else "较上$per ${changeLabel(point.mean - before)}"
+    }
     Text(chosen?.let { point ->
-        label(point) + " · " + (point.mean?.let { "平均 ${format(it)}「${scale.nearest(it).label}」· ${point.total} 次" } ?: if (point.total > 0) "${point.total} 次（均为停用选项）" else "没有回答")
-    } ?: "点按图表查看每${unit}详情", Modifier.testTag("trend-detail"), style = MaterialTheme.typography.bodySmall,
+        label(point) + (if (open(point)) "（进行中）" else "") + " · " + (point.mean?.let { "平均 ${format(it)}「${scale.nearest(it).label}」· ${point.total} 次" } ?: if (point.total > 0) "${point.total} 次（均为停用选项）" else "没有回答") +
+            (change(point)?.let { "\n$it" } ?: "")
+    } ?: "点按图表查看每${per}详情", minLines = if (unit == TrendUnit.DAY) 1 else 2, modifier = Modifier.testTag("trend-detail"), style = MaterialTheme.typography.bodySmall,
         color = if (chosen == null) muted else MaterialTheme.colorScheme.onSurface)
     Column(Modifier.fillMaxWidth().testTag("trend-chart")
         .semantics { contentDescription = "平均趋势：" + points.filter { it.mean != null }.joinToString("；") { "${label(it)} 平均 ${format(it.mean!!)}" } }
@@ -289,7 +285,7 @@ private fun TrendChart(stats: StatisticsData, scale: LevelScale, paint: ScalePai
                 val measured = measurer.measure(text, labelStyle)
                 drawText(measured, topLeft = Offset(left - 8.dp.toPx() - measured.size.width, gy - measured.size.height / 2f))
             }
-            stats.mean?.let { mean ->
+            average?.let { mean ->
                 drawLine(muted.copy(alpha = 0.6f), Offset(left, y(mean)), Offset(size.width, y(mean)), 1.dp.toPx(),
                     pathEffect = PathEffect.dashPathEffect(floatArrayOf(4.dp.toPx(), 4.dp.toPx())))
             }
@@ -301,10 +297,12 @@ private fun TrendChart(stats: StatisticsData, scale: LevelScale, paint: ScalePai
                     2.dp.toPx(), StrokeCap.Round, if (b - a == 1) null else PathEffect.dashPathEffect(floatArrayOf(3.dp.toPx(), 4.dp.toPx())))
             }
             present.forEach { index ->
-                val radius = if (index == selected) 6.dp.toPx() else 4.dp.toPx()
+                // Dots shrink with their slot so a year of weeks still reads as a line.
+                val base = (slot * 0.4f).coerceIn(2.dp.toPx(), 4.dp.toPx())
+                val radius = if (index == selected) base + 2.dp.toPx() else base
                 val center = Offset(x(index), y(points[index].mean!!))
-                drawCircle(surface, radius + 2.dp.toPx(), center)
-                drawCircle(line, radius, center)
+                drawCircle(surface, radius + base / 2, center)
+                if (open(points[index])) drawCircle(line, radius, center, style = Stroke(2.dp.toPx())) else drawCircle(line, radius, center)
             }
         }
         Canvas(Modifier.fillMaxWidth().padding(start = gutter, top = 8.dp).height(36.dp)) {
@@ -327,10 +325,7 @@ private fun TrendChart(stats: StatisticsData, scale: LevelScale, paint: ScalePai
             }
         }
     }
-    Row(Modifier.fillMaxWidth().padding(start = gutter)) {
-        Text(points.first().start.toString().substring(5), Modifier.weight(1f), style = MaterialTheme.typography.labelMedium, color = muted)
-        Text(points.last().end.toString().substring(5), style = MaterialTheme.typography.labelMedium, color = muted)
-    }
+    TrendAxis(unit, points.first().start, points.last().end, points.map { TrendSpan(it.start, it.end) }, gutter)
     if (best != null && worst != null && best != worst) {
         Text("最高 ${label(best)}（${format(best.mean!!)}） · 最低 ${label(worst)}（${format(worst.mean!!)}）",
             style = MaterialTheme.typography.labelMedium, color = muted)
@@ -438,10 +433,13 @@ private fun Metric(value: String, label: String) {
 }
 
 @Composable
-private fun StatSection(title: String, description: String, content: @Composable ColumnScope.() -> Unit) {
+private fun StatSection(title: String, description: String, action: (@Composable () -> Unit)? = null, content: @Composable ColumnScope.() -> Unit) {
     Surface(color = MaterialTheme.colorScheme.surface, shape = MaterialTheme.shapes.large) {
         Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(title, style = MaterialTheme.typography.titleLarge)
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text(title, Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
+                action?.invoke()
+            }
             Text(description, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             content()
         }
@@ -449,6 +447,8 @@ private fun StatSection(title: String, description: String, content: @Composable
 }
 
 private val mosaicLabelWidth = 76.dp
+/** Longer ranges start folded so the export section below stays within reach. */
+private const val MOSAIC_DAYS = 31
 
 /**
  * Every prompt in the range as a date × reminder-time grid. From the user's side skipped and unprocessed both mean
@@ -457,6 +457,7 @@ private val mosaicLabelWidth = 76.dp
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun MosaicSection(mosaic: RecordMosaic, allOptions: List<AnswerOption>, legendOptions: List<AnswerOption>, paint: ScalePaint, empty: Boolean) {
+    var expanded by rememberSaveable(mosaic.days.size) { mutableStateOf(false) }
     Surface(color = MaterialTheme.colorScheme.surface, shape = MaterialTheme.shapes.large) {
         Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("记录", style = MaterialTheme.typography.titleLarge)
@@ -475,10 +476,14 @@ private fun MosaicSection(mosaic: RecordMosaic, allOptions: List<AnswerOption>, 
                 val rowHeight = slot.coerceAtLeast(20.dp)
                 Column {
                     MosaicHeader(mosaic.columns, slot)
-                    mosaic.days.forEach { day ->
+                    (if (expanded) mosaic.days else mosaic.days.take(MOSAIC_DAYS)).forEach { day ->
                         MosaicRow(day, mosaic.columns, slot, rowHeight, allOptions, paint)
                     }
                 }
+            }
+            if (mosaic.days.size > MOSAIC_DAYS) TextButton(onClick = { expanded = !expanded }, shape = MaterialTheme.shapes.small,
+                modifier = Modifier.align(Alignment.CenterHorizontally).heightIn(min = 48.dp).testTag("mosaic-toggle")) {
+                Text(if (expanded) "收起" else "展开全部 ${mosaic.days.size} 天")
             }
         }
     }
@@ -566,27 +571,4 @@ private fun Legend(options: List<AnswerOption>, paint: ScalePaint, extra: @Compo
         } }
         extra()
     }
-}
-
-@Composable
-internal fun DateRangeDialog(start: String, end: String, onDismiss: () -> Unit, onApply: (String, String) -> Unit) {
-    var first by rememberSaveable { mutableStateOf(start) }
-    var last by rememberSaveable { mutableStateOf(end) }
-    val context = LocalContext.current
-    fun choose(value: String, update: (String) -> Unit) {
-        val date = LocalDate.parse(value)
-        DatePickerDialog(context, { _, year, month, day -> update(LocalDate.of(year, month + 1, day).toString()) }, date.year, date.monthValue - 1, date.dayOfMonth).show()
-    }
-    AlertDialog(onDismissRequest = onDismiss, title = { Text("选择日期范围") }, text = {
-        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf(7, 30).forEach { days -> TextButton(shape = MaterialTheme.shapes.small, onClick = { last = LocalDate.now().toString(); first = LocalDate.now().minusDays(days - 1L).toString() }) { Text("最近 $days 天") } }
-            }
-            Text("自定义日期", style = MaterialTheme.typography.titleSmall)
-            OutlinedButton(shape = MaterialTheme.shapes.small, onClick = { choose(first) { first = it } }, modifier = Modifier.fillMaxWidth()) { Text("开始：$first") }
-            OutlinedButton(shape = MaterialTheme.shapes.small, onClick = { choose(last) { last = it } }, modifier = Modifier.fillMaxWidth()) { Text("结束：$last") }
-            if (first > last) Text("开始日期不能晚于结束日期", color = MaterialTheme.colorScheme.error)
-        }
-    }, confirmButton = { TextButton(shape = MaterialTheme.shapes.small, onClick = { onApply(first, last) }, enabled = first <= last) { Text("应用筛选") } },
-        dismissButton = { TextButton(shape = MaterialTheme.shapes.small, onClick = onDismiss) { Text("取消") } })
 }
